@@ -1,8 +1,9 @@
 // The main page's motion on Keycloak's login pages. The realm name is typed
 // in behind a glowing cursor while the box opens; once it has, the page
 // title is typed, then the box's rows appear one after another with their
-// labels, links and buttons typed in. A click ripples from the pointer, and
-// a click or key press finishes the whole intro at once.
+// labels, links and buttons typed in. A click on the page background ripples
+// from the pointer, and any click or key press finishes the whole intro at
+// once.
 // Ported from dummypage's src/common/scripts (typer.ts, intro.ts, rippler.ts,
 // util.ts). Keycloak loads this as a classic script in <head>.
 (() => {
@@ -128,6 +129,12 @@
       .filter(Boolean);
   }
 
+  // The layers behind the page's content, as in dummypage's rippler.ts: a
+  // click that lands directly on one of these ripples; a click on content
+  // (the box, the heading, the home button) does not.
+  const BACKGROUND_SELECTOR =
+    "html, body, .pf-v5-c-login, .pf-v5-c-login__container, #kc-header, .kc-0x29a-home";
+
   function ripple(x, y) {
     const element = document.createElement("div");
     element.className = "x29a-ripple";
@@ -171,9 +178,10 @@
     if (reducedMotion) return;
 
     document.addEventListener("click", (event) => {
-      // Keyboard "clicks" carry no position; skip without a ripple.
+      // Every click skips the intro, but only one on the background ripples.
+      // Keyboard "clicks" carry no position, so they never ripple.
       const keep = new Set();
-      if (event.detail > 0) {
+      if (event.detail > 0 && event.target.matches?.(BACKGROUND_SELECTOR)) {
         ripple(event.clientX, event.clientY).getAnimations().forEach((a) => keep.add(a));
       }
       queueMicrotask(() => skip(keep));
