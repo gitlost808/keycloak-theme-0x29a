@@ -52,6 +52,14 @@ Keycloak and clears its server-side theme cache; content-versioned asset URLs
 handle browser caches. Keycloak upgrades start by updating the upstream image
 pin here and checking login and Account Console compatibility.
 
+A weekly workflow (`keycloak-update.yml`, also runnable by hand) compares the
+pin with the newest `X.Y.Z` tag on quay.io. Upstream re-tags a release when it
+rebuilds the base image, so a new digest for the same version counts as an
+update. For each new image, the workflow builds and verifies the candidate image
+and then opens an issue with the replacement `FROM` line. It opens no issue for
+an image that already has one, open or closed. Close an issue to skip that
+image.
+
 Production realm settings, secrets, runtime flags, database volumes, and
 routing stay in infra. No theme archive is committed there.
 
