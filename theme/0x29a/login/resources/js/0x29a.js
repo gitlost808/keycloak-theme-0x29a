@@ -3,7 +3,8 @@
 // title is typed, then the box's rows appear one after another with their
 // labels, links and buttons typed in. A click on the page background ripples
 // from the pointer, and any click or key press finishes the whole intro at
-// once.
+// once. A click made while the intro plays only does that: it does not also
+// press the button or follow the link it lands on.
 // Ported from dummypage's src/common/scripts (typer.ts, intro.ts, rippler.ts,
 // util.ts). Keycloak loads this as a classic script in <head>.
 (() => {
@@ -11,6 +12,10 @@
 
   const TYPE_TIME = 0x29a; // ms to type one whole text, as on the main page
   const ROW_STAGGER = 0x29a / 4; // ms between two rows starting to appear
+  // ms after a skip during which clicks still only skip: the box jumps open
+  // under the pointer, so a quick second click would land on whatever
+  // appeared there, such as the sign-in button.
+  const SKIP_GRACE = 0x29a / 2;
 
   const root = document.documentElement;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -19,6 +24,12 @@
 
   const pendingSleeps = new Set();
   let skipped = false;
+  // Until this time (performance.now()), a click only skips the intro.
+  // Infinity while the intro plays; set once it has finished or been skipped.
+  let clicksSkipUntil = Infinity;
+  function endIntro(grace) {
+    if (clicksSkipUntil === Infinity) clicksSkipUntil = performance.now() + grace;
+  }
 
   const sleep = (ms) =>
     new Promise((resolve) => {
@@ -147,6 +158,7 @@
 
   function skip(except) {
     skipped = true;
+    endIntro(SKIP_GRACE);
     // Shows every row and letter the intro has not reached yet.
     root.classList.add("x29a-skipped");
     Array.from(pendingSleeps).forEach((wake) => wake());
@@ -177,22 +189,40 @@
 
     if (reducedMotion) return;
 
-    document.addEventListener("click", (event) => {
-      // Every click skips the intro, but only one on the background ripples.
-      // Keyboard "clicks" carry no position, so they never ripple.
-      const keep = new Set();
-      if (event.detail > 0 && event.target.matches?.(BACKGROUND_SELECTOR)) {
-        ripple(event.clientX, event.clientY).getAnimations().forEach((a) => keep.add(a));
-      }
-      queueMicrotask(() => skip(keep));
-    });
+    // Listens on window in the capture phase, so it sees every click before
+    // the page and Keycloak's own handlers do.
+    window.addEventListener(
+      "click",
+      (event) => {
+        // Every click skips the intro, but only one on the background ripples.
+        // Keyboard "clicks" carry no position (detail 0), so they never ripple
+        // and always go through: whoever tabbed to a button meant to press it.
+        const pointer = event.detail > 0;
+        const keep = new Set();
+        if (pointer && event.target.matches?.(BACKGROUND_SELECTOR)) {
+          ripple(event.clientX, event.clientY).getAnimations().forEach((a) => keep.add(a));
+        }
+        // While the intro plays, buttons, links and checkboxes may still be
+        // invisible or half typed: a click there was meant to skip, not to
+        // sign in or leave the page.
+        if (pointer && performance.now() < clicksSkipUntil) {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        queueMicrotask(() => skip(keep));
+      },
+      { capture: true },
+    );
     // The username field has focus from the start; whoever types into it
     // before the box has opened should see the whole form at once.
     document.addEventListener("keydown", () => skip(new Set()), { once: true });
 
     const heading = prepare(document.getElementById("kc-header-wrapper"));
-    if (heading) type(heading);
-    if (!box) return;
+    const headingTyped = heading ? type(heading) : Promise.resolve();
+    if (!box) {
+      headingTyped.then(() => endIntro(0));
+      return;
+    }
 
     // The "./" in front is typed with the title; 0x29a.css drops its own.
     const title = prepare(document.getElementById("kc-page-title"), "./");
@@ -202,12 +232,17 @@
     });
 
     async function intro() {
+      const typing = [headingTyped];
       if (title) await type(title);
       for (const { row, texts } of rows) {
         row.classList.add("x29a-revealed");
-        texts.forEach((letters) => type(letters));
+        texts.forEach((letters) => typing.push(type(letters)));
         await sleep(ROW_STAGGER);
       }
+      // The intro ends once every text is typed and every row has faded in.
+      const fading = rows.flatMap(({ row }) => row.getAnimations());
+      await Promise.allSettled([...typing, ...fading.map((a) => a.finished)]);
+      endIntro(0);
     }
 
     const opening = box.getAnimations().find((a) => a.animationName === "x29a-lineglow");
