@@ -560,6 +560,12 @@ hr,
   opacity: 1;
 }
 
+/* After a skip the script still marks the rows it had not reached as
+   revealed; they must not then start fading in from blurred. */
+.x29a-skipped .x29a-row.x29a-revealed {
+  animation: none;
+}
+
 .x29a-skipped .x29a-letter {
   opacity: 1;
 }
