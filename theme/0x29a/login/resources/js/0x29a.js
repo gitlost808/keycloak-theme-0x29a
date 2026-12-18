@@ -3,8 +3,9 @@
 // title is typed, then the box's rows appear one after another with their
 // labels, links and buttons typed in. A click on the page background ripples
 // from the pointer, and any click or key press finishes the whole intro at
-// once. A click made while the intro plays only does that: it does not also
-// press the button or follow the link it lands on.
+// once. A click only presses a button, follows a link or ticks a box once
+// what it lands on has been fully shown for a moment; until then it only
+// skips the intro.
 // Ported from dummypage's src/common/scripts (typer.ts, intro.ts, rippler.ts,
 // util.ts). Keycloak loads this as a classic script in <head>.
 (() => {
@@ -12,10 +13,11 @@
 
   const TYPE_TIME = 0x29a; // ms to type one whole text, as on the main page
   const ROW_STAGGER = 0x29a / 4; // ms between two rows starting to appear
-  // ms after a skip during which clicks still only skip: the box jumps open
-  // under the pointer, so a quick second click would land on whatever
-  // appeared there, such as the sign-in button.
-  const SKIP_GRACE = 0x29a / 2;
+  // ms a part of the page must have been fully shown, and left alone by
+  // swallowed clicks, before a click on it goes through. A skip makes the
+  // box jump open under the pointer, so a quick next click would otherwise
+  // press whatever appeared there, such as the sign-in button.
+  const CLICK_GRACE = 0x29a / 2;
 
   const root = document.documentElement;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -24,11 +26,18 @@
 
   const pendingSleeps = new Set();
   let skipped = false;
-  // Until this time (performance.now()), a click only skips the intro.
-  // Infinity while the intro plays; set once it has finished or been skipped.
-  let clicksSkipUntil = Infinity;
-  function endIntro(grace) {
-    if (clicksSkipUntil === Infinity) clicksSkipUntil = performance.now() + grace;
+
+  // The parts of the page a click can land on, each shown at its own time:
+  // every row of the box, and the rest of the page (the home button, the
+  // box's header), which moves until the box has opened. settledAt is when
+  // the part was last fully shown and still (performance.now() time,
+  // Infinity until then); quietUntil is pushed on by every click on it that
+  // only skipped, so clicking again and again never gets through.
+  const newPart = () => ({ settledAt: Infinity, quietUntil: -Infinity });
+  const pagePart = newPart();
+  const rowParts = new Map(); // row element -> part
+  function settle(part, time = performance.now()) {
+    part.settledAt = Math.min(part.settledAt, time);
   }
 
   const sleep = (ms) =>
@@ -158,7 +167,8 @@
 
   function skip(except) {
     skipped = true;
-    endIntro(SKIP_GRACE);
+    settle(pagePart);
+    rowParts.forEach((part) => settle(part));
     // Shows every row and letter the intro has not reached yet.
     root.classList.add("x29a-skipped");
     Array.from(pendingSleeps).forEach((wake) => wake());
@@ -202,12 +212,20 @@
         if (pointer && event.target.matches?.(BACKGROUND_SELECTOR)) {
           ripple(event.clientX, event.clientY).getAnimations().forEach((a) => keep.add(a));
         }
-        // While the intro plays, buttons, links and checkboxes may still be
-        // invisible or half typed: a click there was meant to skip, not to
-        // sign in or leave the page.
-        if (pointer && performance.now() < clicksSkipUntil) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
+        // A button, link or checkbox that is still invisible, fading in, half
+        // typed or moving, or that only just appeared, was not what the click
+        // was aimed at: it was meant to skip, not to sign in or leave the
+        // page. A row that has been shown for a while takes clicks even while
+        // later rows are still being typed.
+        if (pointer) {
+          const row = event.target.closest?.(".x29a-row");
+          const part = (row && rowParts.get(row)) || pagePart;
+          const now = performance.now();
+          if (now < part.settledAt + CLICK_GRACE || now < part.quietUntil) {
+            part.quietUntil = now + CLICK_GRACE;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+          }
         }
         queueMicrotask(() => skip(keep));
       },
@@ -218,9 +236,10 @@
     document.addEventListener("keydown", () => skip(new Set()), { once: true });
 
     const heading = prepare(document.getElementById("kc-header-wrapper"));
-    const headingTyped = heading ? type(heading) : Promise.resolve();
+    if (heading) type(heading);
     if (!box) {
-      headingTyped.then(() => endIntro(0));
+      // Nothing moves: the heading is typed in place and takes no clicks.
+      settle(pagePart, -Infinity);
       return;
     }
 
@@ -228,21 +247,23 @@
     const title = prepare(document.getElementById("kc-page-title"), "./");
     const rows = rowsOf(box).map((row) => {
       row.classList.add("x29a-row");
+      rowParts.set(row, newPart());
       return { row, texts: textsOf(row) };
     });
 
     async function intro() {
-      const typing = [headingTyped];
+      settle(pagePart);
       if (title) await type(title);
       for (const { row, texts } of rows) {
         row.classList.add("x29a-revealed");
-        texts.forEach((letters) => typing.push(type(letters)));
+        // A row is shown once it has faded in and all its texts are typed.
+        const shown = [
+          ...texts.map((letters) => type(letters)),
+          ...row.getAnimations().map((animation) => animation.finished),
+        ];
+        Promise.allSettled(shown).then(() => settle(rowParts.get(row)));
         await sleep(ROW_STAGGER);
       }
-      // The intro ends once every text is typed and every row has faded in.
-      const fading = rows.flatMap(({ row }) => row.getAnimations());
-      await Promise.allSettled([...typing, ...fading.map((a) => a.finished)]);
-      endIntro(0);
     }
 
     const opening = box.getAnimations().find((a) => a.animationName === "x29a-lineglow");
