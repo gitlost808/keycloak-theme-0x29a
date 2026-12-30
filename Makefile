@@ -8,3 +8,4 @@ test:
 test-image:
 	docker build --tag "$(IMAGE)" .
 	python3 scripts/check-image.py "$(IMAGE)"
+	python3 scripts/smoke-test.py "$(IMAGE)"
