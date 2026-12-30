@@ -39,8 +39,11 @@ entrypoint, user, server behavior, and configuration contract. It adds no
 runtime installer or theme bind mount.
 
 `make test-image` builds the image, compares every installed theme file with
-its source, and runs the Keycloak version command. CI runs these checks on
-pushes and pull requests. Successful pushes publish a candidate image at
+its source, and runs the Keycloak version command. It then starts Keycloak with
+a throwaway realm and checks that the login, password reset, and account pages
+load this theme and all of their assets. This does not check how they look. CI
+runs these checks on pull requests and pushes to `main`. Successful pushes to
+`main` publish a candidate image at
 `ghcr.io/gitlost808/keycloak-theme-0x29a:sha-<full-commit>`; pull requests only
 build and verify. Images are linked to this source repository through OCI
 source/revision labels. The package must be public for unauthenticated host
@@ -53,7 +56,8 @@ handle browser caches. Keycloak upgrades start by updating the upstream image
 pin here and checking login and Account Console compatibility.
 
 Dependabot (`.github/dependabot.yml`) checks quay.io every Monday and opens a
-pull request that moves the pin to the newest `X.Y.Z` tag and its digest.
+pull request that moves the pin to the newest release tag (`X.Y.Z`, or `X.Y.Z-N`
+for an upstream rebuild) and its digest.
 Upstream re-tags a release when it rebuilds the base image, so a new digest for
 the same version gets a pull request too. CI builds and verifies each candidate
 image. Before merging, preview it and run the compatibility checks above.
